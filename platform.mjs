@@ -7,6 +7,28 @@ import {deskSnapshot} from './platform-data.mjs';
 import {chainCommand} from './router.mjs';
 const headers={'cache-control':'no-store','x-content-type-options':'nosniff','referrer-policy':'no-referrer','x-frame-options':'DENY','permissions-policy':'camera=(), microphone=(), geolocation=()','content-security-policy':"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"};
 const snapshots=new WeakMap(),charts=new WeakMap();
+const executionScript=`
+(()=>{
+ const labels={REAL_READY:'REAL NRML · waiting for setup',REAL_POSITION:'REAL NRML · position open',REAL_ORDER_PENDING:'REAL · order unconfirmed',REAL_EXIT_PENDING:'REAL · exit pending',REAL_EXIT_UNCONFIRMED:'REAL · square-off unconfirmed',REAL_CONNECTION_PENDING:'REAL · connection unconfirmed',PAPER:'PAPER',PAPER_FALLBACK:'PAPER · fallback entry',PAPER_WAITING:'PAPER · waiting for valid setup'};
+ const reasons={INSUFFICIENT_FUNDS:'funds insufficient',BROKER_ZERO_FILL:'zero broker fill',REAL_NOT_CONFIGURED:'real connection inactive',REAL_SCHEDULE:'paper schedule',REAL_SESSION_CLOSED:'real entry window closed'};
+ const badge=document.getElementById('execution-mode');
+ if(!badge)return;
+ async function updateExecution(){
+  if(document.hidden||document.getElementById('logout')?.hidden)return;
+  try{
+   const response=await fetch('/platform/execution',{cache:'no-store'});
+   if(!response.ok)throw Error();
+   const {mode,reason,lots}=await response.json();
+   badge.textContent=(labels[mode]||'Execution status unavailable')+(reasons[reason]?' · '+reasons[reason]:'')+(mode==='PAPER_FALLBACK'&&Number.isSafeInteger(lots)?' · '+lots+' lot'+(lots===1?'':'s'):'');
+  }catch{badge.textContent='Execution status unavailable';}
+ }
+ const logout=document.getElementById('logout');
+ if(logout)new MutationObserver(updateExecution).observe(logout,{attributes:true,attributeFilter:['hidden']});
+ document.getElementById('refresh')?.addEventListener('click',updateExecution);
+ document.addEventListener('visibilitychange',updateExecution);
+ setInterval(updateExecution,60000);
+ updateExecution();
+})();`;
 async function snapshot(env,deps){const old=snapshots.get(env);if(old&&Date.now()-old.at<15000)return old.promise;const promise=deskSnapshot(env,deps);snapshots.set(env,{at:Date.now(),promise});try{return await promise}catch(e){snapshots.delete(env);throw e;}}
 async function chart(env,deps,tradeId){
  let instrumentToken='Nifty 50',exchangeSegment='nse_cm',symbol='NIFTY 50',kind='INDEX';
@@ -30,13 +52,17 @@ async function chart(env,deps,tradeId){
 export async function platformFetch(request,env,deps){
  const path=new URL(request.url).pathname;if(path!=='/platform'&&!path.startsWith('/platform/'))return null;
  try{
-  if(request.method==='GET'&&(path==='/platform'||path==='/platform/'))return new Response(deskHtmlFor(env),{headers:{...headers,'content-type':'text/html; charset=utf-8'}});
+  if(request.method==='GET'&&(path==='/platform'||path==='/platform/')){
+   const html=deskHtmlFor(env).replace('<span class="pill amber">PAPER ONLY</span>','<span id="execution-mode" class="pill amber" aria-live="polite">Execution status</span>').replace('PAPER ENVIRONMENT<p>No real-money orders.</p>','PAPER JOURNAL<p>Simulated positions and results.</p>');
+   return new Response(html,{headers:{...headers,'content-type':'text/html; charset=utf-8'}});
+  }
   if(request.method==='GET'&&path==='/platform/style.css')return new Response(deskCss,{headers:{...headers,'content-type':'text/css; charset=utf-8'}});
-  if(request.method==='GET'&&path==='/platform/app.js')return new Response(deskJs,{headers:{...headers,'content-type':'text/javascript; charset=utf-8'}});
+  if(request.method==='GET'&&path==='/platform/app.js')return new Response(deskJs+'\n'+executionScript,{headers:{...headers,'content-type':'text/javascript; charset=utf-8'}});
   if(path==='/platform/auth'&&request.method==='POST')return await beginDesk(request,env);
   if(path==='/platform/logout'&&request.method==='POST')return await logoutDesk(request,env);
   if(path==='/platform/session'&&request.method==='GET')return deskSessionStatus(request,env);
   if(!await approvedDesk(request,env))return privateJson({message:'Approve this browser through Janggo first.'},401);
+  if(path==='/platform/execution'&&request.method==='GET')return privateJson(await chainCommand(env,'execution-status'));
   if(path==='/platform/journal'&&request.method==='GET'){const day=new URL(request.url).searchParams.get('day');if(!/^\d{4}-\d{2}-\d{2}$/.test(day||''))return privateJson({message:'Choose a valid date.'},400);const [chain,research]=await Promise.all([chainCommand(env,'journal',{day}),researchDeskJournal(env,day)]);return privateJson({day,trades:[...(chain.trades||[]).map(t=>deskTrade(t.body,'chain',t.state,t)),...(research.trades||[]).map(t=>deskTrade(t,'research',t.status))],retention:'Stored records have no automatic expiry; storage is finite.'});}
   if(path==='/platform/audit'&&request.method==='GET'){const p=new URL(request.url).searchParams;return privateJson(await chainCommand(env,'audit-events',{day:p.get('day'),tradeId:p.get('tradeId'),before:p.get('before'),limit:50}));}
   if(path==='/platform/data'&&request.method==='GET')return privateJson(await snapshot(env,deps));
