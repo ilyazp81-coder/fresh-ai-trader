@@ -38,7 +38,7 @@ test('browser login keeps the broker/bot secret off the page, sets a secure cook
  const page=await platformFetch(new Request('https://example.test/platform'),env,deps);assert.equal(page.status,200);assert.ok(!deskHtml.includes(env.TELEGRAM_BOT_TOKEN));assert.match(page.headers.get('content-security-policy'),/frame-ancestors 'none'/);
  const denied=await platformFetch(new Request('https://example.test/platform/data'),env,deps);assert.equal(denied.status,401);
  const deniedMode=await platformFetch(new Request('https://example.test/platform/execution'),env,deps);assert.equal(deniedMode.status,401);
- assert.match(await page.text(),/id="execution-mode"/);
+ const html=await page.text();assert.match(html,/id="execution-mode"/);assert.match(html,/Paper entry and rejection reasons/);
  const attack=await platformFetch(new Request('https://example.test/platform/control',{method:'POST',headers:{cookie,origin:'https://attacker.test'},body:'{"project":"chain","action":"pause"}'}),env,deps);assert.equal(attack.status,403);
  const realOrder=await platformFetch(new Request('https://example.test/platform/control',{method:'POST',headers:{cookie,origin:'https://example.test'},body:'{"project":"chain","action":"placeOrder"}'}),env,deps);assert.equal(realOrder.status,400);
 });

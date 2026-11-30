@@ -13,13 +13,33 @@ const executionScript=`
  const reasons={INSUFFICIENT_FUNDS:'funds insufficient',BROKER_ZERO_FILL:'zero broker fill',REAL_NOT_CONFIGURED:'real connection inactive',REAL_SCHEDULE:'paper schedule',REAL_SESSION_CLOSED:'real entry window closed'};
  const badge=document.getElementById('execution-mode');
  if(!badge)return;
+ function renderPaperDecisions(data){
+  const panel=document.getElementById('paper-decisions'),list=document.getElementById('paper-decision-list');
+  if(!panel||!list||!data)return;
+  const explain={PAPER_TARGET_UNDER_10_POINTS:'planned target was below +10 points',PAPER_TARGET_UNDER_15_POINTS:'planned target was below +15 points',FULL_POSITION_DEPTH_RECHECK_REJECTED:'insufficient quantity at the checked ask',PAPER_RECHECK_MOVE_TOO_LARGE:'premium moved outside the allowed entry range',PAPER_ENTRY_WINDOW_CLOSED:'outside the paper entry window',PAPER_RECHECK_QUOTE_UNAVAILABLE:'broker quote unavailable'};
+  const reason=code=>explain[code]||String(code||'reason unavailable').toLowerCase().replaceAll('_',' ');
+  const money=value=>Number.isFinite(value)?'₹'+value.toFixed(2):null;
+  const recent=(Array.isArray(data.reviews)?data.reviews:[]).map(item=>{
+   const result={PAPER_ENTRY:'Paper entry',REJECTED:'Rejected',NO_TRADE:'No trade'}[item.outcome]||'Review';
+   const time=new Date(item.at).toLocaleTimeString('en-IN',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',hour12:false});
+   const prices=[['entry',item.entry],['proposed entry',item.proposal],['checked ask',item.ask],['checked bid',item.bid],['SL',item.stop],['planned target',item.target]]
+    .filter(([,value])=>money(value)).map(([label,value])=>label+' '+money(value));
+   const li=document.createElement('li');
+   li.textContent=[time+' IST',result,item.symbol,reason(item.reason),item.checkStage==='AI_VALIDATION'?'AI quote':item.checkStage==='ENTRY_RECHECK'?(item.fresh===false?'entry recheck · fresh quote unavailable':'entry recheck'):null,...prices,item.objectivePoints?'+'+item.objectivePoints+'-point tier':null,item.delivery==='DELIVERY_UNCONFIRMED'?'Telegram delivery unconfirmed':null].filter(Boolean).join(' · ');
+   return li;
+  });
+  document.getElementById('paper-decision-block').textContent=data.block?'Scanner · '+reason(data.block):recent.length?'':'Waiting for a paper decision.';
+  list.replaceChildren(...recent);
+  panel.hidden=false;
+ }
  async function updateExecution(){
   if(document.hidden||document.getElementById('logout')?.hidden)return;
   try{
    const response=await fetch('/platform/execution',{cache:'no-store'});
    if(!response.ok)throw Error();
-   const {mode,reason,lots}=await response.json();
+   const {mode,reason,lots,paperDecisions}=await response.json();
    badge.textContent=(labels[mode]||'Execution status unavailable')+(reasons[reason]?' · '+reasons[reason]:'')+(mode==='PAPER_FALLBACK'&&Number.isSafeInteger(lots)?' · '+lots+' lot'+(lots===1?'':'s'):'');
+   renderPaperDecisions(paperDecisions);
   }catch{badge.textContent='Execution status unavailable';}
  }
  const logout=document.getElementById('logout');
@@ -53,7 +73,7 @@ export async function platformFetch(request,env,deps){
  const path=new URL(request.url).pathname;if(path!=='/platform'&&!path.startsWith('/platform/'))return null;
  try{
   if(request.method==='GET'&&(path==='/platform'||path==='/platform/')){
-   const html=deskHtmlFor(env).replace('<span class="pill amber">PAPER ONLY</span>','<span id="execution-mode" class="pill amber" aria-live="polite">Execution status</span>').replace('PAPER ENVIRONMENT<p>No real-money orders.</p>','PAPER JOURNAL<p>Simulated positions and results.</p>');
+   const html=deskHtmlFor(env).replace('<span class="pill amber">PAPER ONLY</span>','<span id="execution-mode" class="pill amber" aria-live="polite">Execution status</span>').replace('PAPER ENVIRONMENT<p>No real-money orders.</p>','PAPER JOURNAL<p>Simulated positions and results.</p>').replace('<section id="analysis-panel"', '<section id="paper-decisions" class="panel" hidden><h2>Paper entry and rejection reasons</h2><p id="paper-decision-block" class="small muted"></p><ul id="paper-decision-list"></ul></section><section id="analysis-panel"');
    return new Response(html,{headers:{...headers,'content-type':'text/html; charset=utf-8'}});
   }
   if(request.method==='GET'&&path==='/platform/style.css')return new Response(deskCss,{headers:{...headers,'content-type':'text/css; charset=utf-8'}});
